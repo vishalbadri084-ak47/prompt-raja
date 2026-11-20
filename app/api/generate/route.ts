@@ -14,8 +14,6 @@ const categoryLabels: Record<string, string> = {
 }
 
 const RATE_LIMIT = 10
-const WINDOW_MS = 60 * 60 * 1000
-const requestsByIp = new Map<string, number[]>()
 let sharedRateLimiter: Ratelimit | undefined
 
 function getClientIp(request: NextRequest) {
@@ -29,9 +27,8 @@ function getClientIp(request: NextRequest) {
 function getSharedRateLimiter() {
   const url = process.env.KV_REST_API_URL
   const token = process.env.KV_REST_API_TOKEN
-  if (!url && !token) return undefined
   if (!url || !token) {
-    throw new Error("Both KV_REST_API_URL and KV_REST_API_TOKEN must be configured")
+    throw new Error("Rate limiting is not configured: KV_REST_API_URL and KV_REST_API_TOKEN are required")
   }
   if (!sharedRateLimiter) {
     sharedRateLimiter = new Ratelimit({
@@ -45,53 +42,29 @@ function getSharedRateLimiter() {
   return sharedRateLimiter
 }
 
-function checkInMemoryRateLimit(ip: string, now: number) {
-  const recentRequests = (requestsByIp.get(ip) ?? []).filter((timestamp) => now - timestamp < WINDOW_MS)
-
-  if (recentRequests.length >= RATE_LIMIT) {
-    requestsByIp.set(ip, recentRequests)
-    return {
-      allowed: false,
-      retryAfter: Math.max(1, Math.ceil((recentRequests[0] + WINDOW_MS - now) / 1000)),
-    }
-  }
-
-  recentRequests.push(now)
-  requestsByIp.set(ip, recentRequests)
-
-  if (requestsByIp.size > 1000) {
-    for (const [knownIp, timestamps] of requestsByIp) {
-      const activeTimestamps = timestamps.filter((timestamp) => now - timestamp < WINDOW_MS)
-      if (activeTimestamps.length) requestsByIp.set(knownIp, activeTimestamps)
-      else requestsByIp.delete(knownIp)
-    }
-  }
-
-  return { allowed: true, retryAfter: 0 }
-}
-
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request)
   let rateLimit: { allowed: boolean; retryAfter: number }
 
   try {
     const sharedLimiter = getSharedRateLimiter()
-    if (sharedLimiter) {
-      const result = await sharedLimiter.limit(ip)
-      if (result.reason === "timeout") {
-        throw new Error("Rate limit check timed out")
-      }
-      rateLimit = {
-        allowed: result.success,
-        retryAfter: Math.max(1, Math.ceil((result.reset - Date.now()) / 1000)),
-      }
-    } else {
-      rateLimit = checkInMemoryRateLimit(ip, Date.now())
+    const result = await sharedLimiter.limit(ip)
+    if (result.reason === "timeout") {
+      throw new Error("Rate limit check timed out")
+    }
+    rateLimit = {
+      allowed: result.success,
+      retryAfter: Math.max(1, Math.ceil((result.reset - Date.now()) / 1000)),
     }
   } catch (error) {
     console.error("Rate limit check failed:", error)
+    const isConfigError = error instanceof Error && error.message.includes("not configured")
     return NextResponse.json(
-      { error: "Rate limiting is temporarily unavailable. Please try again shortly." },
+      {
+        error: isConfigError
+          ? "Rate limiting is not configured correctly. Please contact the site owner."
+          : "Rate limiting is temporarily unavailable. Please try again shortly.",
+      },
       { status: 503 },
     )
   }
