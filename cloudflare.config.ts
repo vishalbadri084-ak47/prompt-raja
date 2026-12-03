@@ -14,10 +14,7 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       IMAGES: bindings.images(),
-      // Local dev values only. Real deploys override via `wrangler secret put`.
-      KV_REST_API_URL: { type: "text", value: "<KV_REST_API_URL>" },
-      KV_REST_API_TOKEN: { type: "text", value: "<KV_REST_API_TOKEN>" },
-      GOOGLE_GENERATIVE_AI_API_KEY: { type: "text", value: "<GOOGLE_GENERATIVE_AI_API_KEY>" },
+      // KV_REST_API_URL, KV_REST_API_TOKEN and GOOGLE_GENERATIVE_AI_API_KEY are remote secrets (never committed).
     },
   }),
 });
